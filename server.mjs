@@ -18,7 +18,9 @@ export function loadRoutes(env = process.env) {
     return [host, url];
   }));
 }
-export function createEdge({ routes = loadRoutes(), probeTimeout = 5000, headerTimeout = 30000, idleMs = 60000, preserveHost = false } = {}) {
+// One JSON line per notable event (wake, unknown host, upstream 5xx or failure). Normal traffic is not logged.
+const defaultLog = event => console.log(JSON.stringify({ t: new Date().toISOString(), ...event }));
+export function createEdge({ routes = loadRoutes(), probeTimeout = 5000, headerTimeout = 30000, idleMs = 60000, preserveHost = false, log = defaultLog } = {}) {
   const agents = { 'http:': new http.Agent({ keepAlive: true }), 'https:': new https.Agent({ keepAlive: true }) };
   const warm = new Map();
   const waking = new Map();
@@ -51,7 +53,12 @@ export function createEdge({ routes = loadRoutes(), probeTimeout = 5000, headerT
     if (Date.now() - (warm.get(key) || 0) < idleMs) { warm.set(key, Date.now()); return; }
     const task = (async () => {
       // Retry only this bodyless probe. Never replay a checkout, webhook or upload.
-      try { await probe(url); } catch { await probe(url); }
+      const started = Date.now();
+      try { await probe(url); } catch (first) {
+        log({ event: 'wake_retry', upstream: key, error: first.message });
+        try { await probe(url); } catch (second) { log({ event: 'wake_failed', upstream: key, error: second.message, ms: Date.now() - started }); throw second; }
+      }
+      log({ event: 'wake', upstream: key, ms: Date.now() - started });
       warm.set(key, Date.now());
     })().finally(() => waking.delete(key));
     waking.set(key, task); return task;
@@ -62,12 +69,13 @@ export function createEdge({ routes = loadRoutes(), probeTimeout = 5000, headerT
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ ok: true })); return;
     }
     const url = route(req);
-    if (!url) { res.writeHead(421); res.end('Unknown host'); return; }
+    if (!url) { log({ event: 'unknown_host', host: req.headers.host || '' }); res.writeHead(421); res.end('Unknown host'); return; }
     req.pause();
     try { await wake(url); } catch { res.writeHead(503, { 'retry-after': '5', 'cache-control': 'no-store' }); res.end('Upstream unavailable'); req.resume(); return; }
     if (res.destroyed) return;
     const upstream = transport(url).request({ protocol: url.protocol, hostname: url.hostname, port: url.port, path: req.url, method: req.method, headers: headers(req, url), agent: agents[url.protocol] }, incoming => {
       clearTimeout(deadline);
+      if (incoming.statusCode >= 500) log({ event: 'upstream_5xx', host: req.headers.host, method: req.method, path: req.url.split('?')[0], status: incoming.statusCode });
       const responseHeaders = clean(incoming.headers);
       if ((incoming.headers['content-type'] || '').includes('text/html')) {
         responseHeaders['cache-control'] = 'no-store'; delete responseHeaders['cdn-cache-control']; delete responseHeaders['surrogate-control'];
@@ -76,8 +84,9 @@ export function createEdge({ routes = loadRoutes(), probeTimeout = 5000, headerT
       incoming.on('error', () => res.destroy()); incoming.pipe(res);
     });
     const deadline = setTimeout(() => upstream.destroy(new Error('Upstream response header timeout')), headerTimeout);
-    upstream.once('error', () => {
+    upstream.once('error', error => {
       clearTimeout(deadline); warm.delete(url.origin);
+      if (!res.destroyed) log({ event: 'upstream_error', host: req.headers.host, method: req.method, path: req.url.split('?')[0], error: error.message });
       if (!res.headersSent) { res.writeHead(502, { 'cache-control': 'no-store' }); res.end('Upstream unavailable'); } else res.destroy();
     });
     req.on('aborted', () => upstream.destroy());
