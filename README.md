@@ -36,4 +36,6 @@ Approved scope: one new `openfront-edge` service in existing **Marketplace/Openf
 RAILWAY_CALLER=skill:use-railway@1.6.1 RAILWAY_AGENT_SESSION=openfront-edge-20261130 railway up --project cecaa8a4-0057-4848-96ba-478a78bd09f7 --environment production --service openfront-edge --detach
 ```
 
+The service is connected to this repository's `main` branch. Railway settings are configured directly on this service (Dockerfile, `/__edge/health`, 30-second health deadline, five failure restarts, sleeping disabled, CDN disabled). The deprecated `railway.json` was removed because Railway retires it on 2026-12-01.
+
 Verify the exact deployment reaches SUCCESS, then health and real application flows. Configure the new custom domain at port 8080; add only its requested CNAME through the approved Porkbun computer-use workflow. Never move a live domain without explicit per-vertical approval and tested rollback. Health means the proxy process is running, not that upstream apps are healthy.

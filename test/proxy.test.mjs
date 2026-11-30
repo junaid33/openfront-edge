@@ -48,6 +48,27 @@ test('all methods, exact URL, binary uploads, signature, forwarding and cookies'
     assert.equal(last.headers['stripe-signature'], 't=123,v1=exact'); assert.deepEqual(last.body, binary);
   }
 });
+test('chunked DELETE body is not dropped by Node forwarding', async t => {
+  const { base } = await fixture(t, async (q, s) => {
+    if (q.method === 'HEAD') return s.end();
+    const chunks = []; for await (const chunk of q) chunks.push(chunk); s.end(Buffer.concat(chunks));
+  });
+  const result = await new Promise((resolve, reject) => {
+    const req = http.request(base + '/chunked', { method: 'DELETE', headers: { host: 'store.example', 'transfer-encoding': 'chunked' } }, async res => {
+      const chunks = []; for await (const chunk of res) chunks.push(chunk); resolve(Buffer.concat(chunks).toString());
+    });
+    req.on('error', reject); req.write('chunk-'); req.end('two');
+  });
+  assert.equal(result, 'chunk-two');
+});
+test('concurrent cold requests share one wake probe', async t => {
+  let probes = 0;
+  const { base } = await fixture(t, (q, s) => {
+    if (q.method === 'HEAD') { probes++; setTimeout(() => s.end(), 30); } else s.end('ok');
+  });
+  const results = await Promise.all(Array.from({ length: 8 }, () => request(base)));
+  assert.ok(results.every(r => r.status === 200)); assert.equal(probes, 1);
+});
 test('wake retries bodyless probe once; mutation is sent exactly once', async t => {
   let probes = 0, mutations = 0;
   const { base } = await fixture(t, (q, s) => {
