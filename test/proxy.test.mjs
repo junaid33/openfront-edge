@@ -30,18 +30,20 @@ test('health, unknown hosts and map validation', async t => {
   assert.throws(() => loadRoutes({ EDGE_HOST_MAP: '{"Bad":"https://example.com"}' }));
   assert.throws(() => loadRoutes({ EDGE_HOST_MAP: '{"good":"https://user:password@example.com"}' }));
 });
+// Partitioned SameSite=None cart cookies (restaurant) must arrive byte-for-byte: no Domain rewrite, no attribute loss.
+const COOKIES = ['session=abc; Secure; HttpOnly; Path=/', 'cart=123; Path=/', '_restaurant_cart_p=v1.x; Path=/; Expires=Wed, 30 Dec 2026 00:00:00 GMT; Secure; SameSite=None; Partitioned'];
 test('all methods, exact URL, binary uploads, signature, forwarding and cookies', async t => {
   const seen = [];
   const { base } = await fixture(t, async (q, s) => {
     if (q.method === 'HEAD') { s.end(); return; }
     const chunks = []; for await (const chunk of q) chunks.push(chunk);
     seen.push({ method: q.method, url: q.url, headers: q.headers, body: Buffer.concat(chunks) });
-    s.setHeader('set-cookie', ['session=abc; Secure; HttpOnly; Path=/', 'cart=123; Path=/']); s.end(Buffer.concat(chunks));
+    s.setHeader('set-cookie', COOKIES); s.end(Buffer.concat(chunks));
   });
   const binary = Buffer.from([0, 255, 10, 13, 128, 42]);
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
     const r = await request(base, '/upload?a=%2F&b=1', { method, body: binary, headers: { 'stripe-signature': 't=123,v1=exact', 'content-type': 'application/octet-stream' } });
-    assert.deepEqual(Buffer.from(await r.arrayBuffer()), binary); assert.equal(r.headers.getSetCookie().length, 2);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), binary); assert.deepEqual(r.headers.getSetCookie(), COOKIES);
     const last = seen.at(-1); assert.equal(last.method, method); assert.equal(last.url, '/upload?a=%2F&b=1');
     assert.equal(last.headers['x-forwarded-host'], 'store.example'); assert.equal(last.headers['x-original-host'], 'store.example');
     assert.equal(last.headers['x-forwarded-proto'], 'https'); assert.ok(last.headers['x-forwarded-for']);
