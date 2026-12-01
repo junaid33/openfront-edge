@@ -9,7 +9,7 @@ Node 22+: `npm test`, then `PORT=8080 npm start`. `GET /__edge/health` returns 2
 The single routing source is `hosts.json`, overridden in full by `EDGE_HOST_MAP` (a JSON object) or `EDGE_HOST_MAP_FILE`. Values must be HTTP(S) origins without paths or credentials. Only `edge-test.openship.org` is enabled initially. There is deliberately no wildcard/fallback route and no live-domain cutover.
 
 ```json
-{"edge-test.openship.org":"https://openfront-rgf2m4sm4c.agent37.app"}
+{"edge-test.openship.org":"https://ecommerce-z3pyoxcqg9.agent37.app"}
 ```
 
 ### Host forwarding
